@@ -34,19 +34,61 @@ public class Main {
         System.out.println("\n=== 4. Compare with plain hash % N (4 -> 5 servers) ===");
         int moved = 0;
         for (int i = 0; i < KEY_COUNT; i++) {
-            long h = HashRing.hash("key-" + i);
+            long h = HashFunction.MD5.hash("key-" + i);
             if (Math.floorMod(h, 4) != Math.floorMod(h, 5)) {
                 moved++;
             }
         }
         System.out.printf("hash %% N moved %.1f%% of keys; the ring moved only ~1/5 (20%%).%n",
                 100.0 * moved / KEY_COUNT);
+
+        System.out.println("\n=== 5. Weighted servers (small=1, medium=2, large=4) ===");
+        HashRing weighted = new HashRing(100);
+        weighted.addNode("small", 1);
+        weighted.addNode("medium", 2);
+        weighted.addNode("large", 4);
+        System.out.println(countKeys(weighted) + "  (ideal 1/7, 2/7, 4/7 = 1429, 2857, 5714)");
+
+        System.out.println("\n=== 6. Replication: each key on 3 distinct servers ===");
+        HashRing replicated = buildRing(servers, 100);
+        for (String key : List.of("user:42", "cart:9", "order:1001")) {
+            System.out.printf("%-11s -> %s%n", key, replicated.getNodes(key, 3));
+        }
+
+        System.out.println("\n=== 7. MD5 vs MurmurHash3 ===");
+        for (HashFunction fn : List.of(HashFunction.MD5, HashFunction.MURMUR3)) {
+            String name = fn == HashFunction.MD5 ? "MD5" : "Murmur3";
+            HashRing ringForFn = buildRing(servers, 100, fn);
+            System.out.printf("%-8s spread: %s, 1M hashes in %d ms%n",
+                    name, countKeys(ringForFn), timeHashes(fn, 1_000_000));
+        }
     }
 
     static HashRing buildRing(List<String> servers, int vnodes) {
-        HashRing ring = new HashRing(vnodes);
+        return buildRing(servers, vnodes, HashFunction.MD5);
+    }
+
+    static HashRing buildRing(List<String> servers, int vnodes, HashFunction fn) {
+        HashRing ring = new HashRing(vnodes, fn);
         servers.forEach(ring::addNode);
         return ring;
+    }
+
+    /** Rough timing after a warm-up run; good enough to compare hash functions. */
+    static long timeHashes(HashFunction fn, int count) {
+        long sink = 0;
+        for (int i = 0; i < count; i++) {
+            sink += fn.hash("warmup-" + i);
+        }
+        long start = System.nanoTime();
+        for (int i = 0; i < count; i++) {
+            sink += fn.hash("key-" + i);
+        }
+        long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+        if (sink == 42) {
+            System.out.print(""); // keeps the JIT from discarding the loop
+        }
+        return elapsedMs;
     }
 
     /** key -> server, for every test key. */
